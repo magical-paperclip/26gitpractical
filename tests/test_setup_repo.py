@@ -180,6 +180,19 @@ class TestSetupRepoScript(unittest.TestCase):
         self.assertEqual(head_java.returncode, 0)
         self.assertIn("cheese", head_java.stdout.lower(), "HEAD of main must contain sabotage cheese before student reverts")
 
+        # Verify that sabotage commit cleanly reverts with git revert
+        test_branch = "test-revert-sabotage"
+        run_cmd(["git", "checkout", "-b", test_branch], cwd=self.shared_tmpdir)
+        try:
+            revert_res = run_cmd(["git", "revert", "--no-edit", "HEAD"], cwd=self.shared_tmpdir)
+            self.assertEqual(revert_res.returncode, 0, f"git revert failed: {revert_res.stderr}")
+            reverted_java = run_cmd(["git", "show", "HEAD:ReversibleEncryptor.java"], cwd=self.shared_tmpdir)
+            self.assertEqual(reverted_java.returncode, 0)
+            self.assertNotIn("cheese", reverted_java.stdout.lower(), "Reverted Java file still contains cheese")
+        finally:
+            run_cmd(["git", "checkout", "main"], cwd=self.shared_tmpdir)
+            run_cmd(["git", "branch", "-D", test_branch], cwd=self.shared_tmpdir)
+
     def test_06_detached_head_orphaned_reflog_commit(self):
         """Detached HEAD commit with gyro calibration offsets must exist in git reflog and be orphaned."""
         reflog_res = run_cmd(["git", "reflog", "-n", "30"], cwd=self.shared_tmpdir)
@@ -282,6 +295,39 @@ class TestSetupRepoScript(unittest.TestCase):
             # Verify core state intact
             check_res = run_cmd(["git", "rev-parse", "--verify", "auto-tune-20"], cwd=tmpdir)
             self.assertEqual(check_res.returncode, 0)
+
+    def test_10_cli_argument_parsing(self):
+        """Validates --help, -h, unknown option rejection, and multiple target directories guard."""
+        # 1. --help and -h
+        for flag in ["--help", "-h"]:
+            res = run_cmd([SETUP_SCRIPT, flag])
+            self.assertEqual(res.returncode, 0, f"Failed for {flag}")
+            self.assertIn("Usage:", res.stdout)
+            self.assertIn("--force", res.stdout)
+
+        # 2. Unknown flags
+        for bad_flag in ["--unknown-flag", "-z"]:
+            res = run_cmd([SETUP_SCRIPT, bad_flag])
+            self.assertEqual(res.returncode, 1, f"Should fail for {bad_flag}")
+            self.assertIn("Unknown option", res.stderr)
+
+        # 3. Multiple positional arguments
+        res_multi = run_cmd([SETUP_SCRIPT, "/tmp/dirA", "/tmp/dirB"])
+        self.assertEqual(res_multi.returncode, 1)
+        self.assertIn("Multiple target directories", res_multi.stderr)
+
+    def test_11_safety_guard_rejects_dev_repo(self):
+        """Running setup_repo.sh on the development source repo without --force must exit 1."""
+        # Invoked with explicit dev repo path
+        res1 = run_cmd([SETUP_SCRIPT, REPO_ROOT])
+        self.assertEqual(res1.returncode, 1)
+        self.assertIn("Refusing to seed over development source repository without --force", res1.stderr)
+
+        # Invoked with no args inside dev repo directory
+        res2 = run_cmd([SETUP_SCRIPT], cwd=REPO_ROOT)
+        self.assertEqual(res2.returncode, 1)
+        self.assertIn("Refusing to seed over development source repository without --force", res2.stderr)
+
 
 
 if __name__ == "__main__":

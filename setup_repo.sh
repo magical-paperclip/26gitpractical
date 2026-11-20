@@ -20,18 +20,45 @@ set -euo pipefail
 # ----------------------------------------------------------------------
 # Argument Parsing & Directory Resolution
 # ----------------------------------------------------------------------
+usage() {
+	cat << 'EOF'
+Usage: ./setup_repo.sh [target_directory] [options]
+
+Seeds a realistic Git training repository for the Team 2473 Practical Exam.
+
+Arguments:
+  target_directory    Directory to initialize/seed (defaults to current directory)
+
+Options:
+  -f, --force         Force overwrite or re-seeding of an existing repository
+  -h, --help          Show this help message and exit
+EOF
+	exit 0
+}
+
 TARGET_DIR=""
 FORCE=0
 
 for arg in "$@"; do
 	case "$arg" in
-		--force|-f)
+		-h|--help)
+			usage
+			;;
+		-f|--force)
 			FORCE=1
 			;;
+		-*)
+			echo "Error: Unknown option '$arg'." >&2
+			echo "Run '$0 --help' for usage." >&2
+			exit 1
+			;;
 		*)
-			if [ -z "$TARGET_DIR" ]; then
-				TARGET_DIR="$arg"
+			if [ -n "$TARGET_DIR" ]; then
+				echo "Error: Multiple target directories provided ('$TARGET_DIR' and '$arg')." >&2
+				echo "Run '$0 --help' for usage." >&2
+				exit 1
 			fi
+			TARGET_DIR="$arg"
 			;;
 	esac
 done
@@ -51,14 +78,14 @@ echo "Target directory: $TARGET_DIR"
 # Safety & Idempotence Checks
 # ----------------------------------------------------------------------
 # If target directory is the development repo root, guard against accidental history wipe
-if [ "$TARGET_DIR" = "$SCRIPT_DIR" ] && [ -d "$TARGET_DIR/.git" ]; then
-	if git -C "$TARGET_DIR" log -n 10 --format=%s 2>/dev/null | grep -qE "feat\(verifier\)|feat\(core\)"; then
+if [ "$TARGET_DIR" = "$SCRIPT_DIR" ]; then
+	if [ -d "$TARGET_DIR/docs/superpowers" ] || [ -f "$TARGET_DIR/tests/test_setup_repo.py" ]; then
 		if [ "$FORCE" -ne 1 ]; then
-			echo "Safety Guard: Target directory is the development source repository."
-			echo "To seed a practical test repository, specify a target directory:"
-			echo "  ./setup_repo.sh /tmp/git-practical-student"
-			echo "Or use --force to overwrite this repository's git history."
-			exit 0
+			echo "Error: Refusing to seed over development source repository without --force." >&2
+			echo "Specify a target directory to seed a training repository:" >&2
+			echo "  ./setup_repo.sh /tmp/git-practical-student" >&2
+			echo "Or use --force to overwrite this repository's git history." >&2
+			exit 1
 		fi
 	fi
 fi
@@ -255,6 +282,14 @@ if [ -f "$SCRIPT_DIR/practical" ] && [ "$SCRIPT_DIR" != "$TARGET_DIR" ]; then
 	chmod +x "$TARGET_DIR/practical"
 fi
 
+# Ensure required core files exist after copy
+for required_file in "encrypted.txt" "practical"; do
+	if [ ! -f "$TARGET_DIR/$required_file" ]; then
+		echo "Error: Required file '$required_file' missing from target directory '$TARGET_DIR'." >&2
+		exit 1
+	fi
+done
+
 # 6. logs/Attempts.md & logs/MDFormattingGuide.md
 cat << 'EOF' > "$TARGET_DIR/logs/Attempts.md"
 # Student Practical Log of Attempts
@@ -328,7 +363,18 @@ EOF
 # Step 1: Create Baseline Initial Commit
 # ----------------------------------------------------------------------
 echo "Creating baseline initial commit..."
-git add .
+git add \
+	ReversibleEncryptor.java \
+	checks.xml \
+	.gitignore \
+	encrypted.txt \
+	practical \
+	logs/Attempts.md \
+	logs/MDFormattingGuide.md \
+	logs/.gitkeep \
+	autonomous_config.json \
+	subsystems/ArmLimits.properties
+
 GIT_AUTHOR_NAME="Sharvil" \
 GIT_AUTHOR_EMAIL="sharvil@team2473.com" \
 GIT_AUTHOR_DATE="2026-10-10 16:00:00 -0700" \
@@ -391,7 +437,7 @@ EOF
 	GIT_COMMITTER_NAME="Marcus Vance" \
 	GIT_COMMITTER_EMAIL="marcus@team2473.com" \
 	GIT_COMMITTER_DATE="2026-10-${day} ${hr}:30:00 -0700" \
-	git commit -m "chore(tuning): auto-tune-${num} PID calibration"
+	git commit -q -m "chore(tuning): auto-tune-${num} PID calibration"
 
 	git tag -f "auto-tune-${num}"
 done

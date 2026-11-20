@@ -1,0 +1,30 @@
+# Secret credentials & keys
+.env
+*.env
+
+# Decrypted outputs and temporary test artifacts
+output.txt
+original.txt
+*.log
+
+# Java build artifacts
+*.class
+*.jar
+bin/
+build/
+.gradle/
+
+# Python cache & test artifacts
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+*.iml

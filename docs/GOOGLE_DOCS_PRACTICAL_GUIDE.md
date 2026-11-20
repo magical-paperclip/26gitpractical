@@ -8,10 +8,11 @@
 **Standard Duration:** 45 to 60 Minutes  
 
 > **Google Docs Copying Instructions:**  
-> This document is authored in standard GitHub Flavored Markdown designed to paste seamlessly into Google Docs while preserving headings, bold text, blockquotes, code fences, and diagnostic matrix tables. When transferring this document to Google Docs:
+> This document is authored in standard GitHub Flavored Markdown designed to paste seamlessly into Google Docs while preserving headings, bold text, blockquotes, code fences, native checklists, and diagnostic matrix tables. When transferring this document to Google Docs:
 > 1. Select all content (`Ctrl+A` or `Cmd+A`) and copy.
 > 2. In Google Docs, paste directly (`Ctrl+V` or `Cmd+V`).
-> 3. Verify that the table borders, code blocks, and blockquotes render with clean font styling (Consolas / Courier New for monospace code blocks, Arial / Roboto for prose).
+> 3. Verify that the table borders, code blocks, checklists, and blockquotes render with clean font styling (Consolas / Courier New for monospace code blocks, Arial / Roboto for prose).
+> 4. **Note on Mermaid Diagrams:** Google Docs does not natively render Mermaid diagram code blocks. For the 4-Act workflow flowchart and the git bisect tree diagram, paste the diagram source into [mermaid.live](https://mermaid.live), export as high-resolution PNG/SVG (or capture a quick screenshot), and insert directly into your Google Doc at the diagram location.
 
 ---
 
@@ -141,8 +142,9 @@ flowchart TD
         C1[Inspect git reflog] --> C2[Rescue Orphaned Gyro Calibration]
         C2 --> C3[Git Cherry-Pick to Branch]
         C3 --> C4[Switch Back to dev Branch]
-        C4 --> C5[Git Stash Pop & Resolve Stash Conflict]
-        C5 --> C6[Merge test Branch into dev Branch]
+        C4 --> C5[Merge test Branch into dev Branch]
+        C5 --> C6[Git Stash Pop & Resolve Stash Conflict]
+        C6 --> C7[Consolidate Act I & II Log Entries]
     end
 
     subgraph Act4["Act IV: Pit Hygiene & Code Quality"]
@@ -181,6 +183,7 @@ Establish your isolated development environment, initialize your practical track
    ```bash
    git remote add upstream https://github.com/frc-2473/git-practical.git
    ```
+   *(Note: If you initialized your training workspace using the in-repo `./setup_repo.sh` seeding script, the `upstream` remote is already pre-configured to point to `./.git/upstream.git`, and you can proceed directly to verifying with `git remote -v`.)*
 5. Confirm your remote configuration:
    ```bash
    git remote -v
@@ -199,7 +202,7 @@ Establish your isolated development environment, initialize your practical track
    git checkout -b dev/ROSTOVA-ELENA-practical
    ```
    *(Replace `ROSTOVA-ELENA` with your actual uppercase last name and first name).*
-2. Initialize your student practical log file in `logs/` following the format specified in [MDFormattingGuide.md](file:///Users/prakruti/git-practical/logs/MDFormattingGuide.md):
+2. Initialize your student practical log file in `logs/` following the format specified in [MDFormattingGuide.md](logs/MDFormattingGuide.md):
    ```bash
    nano logs/ROSTOVA_ELENA_practical.md
    ```
@@ -243,9 +246,13 @@ Establish your isolated development environment, initialize your practical track
 #### Step 1.4: Revert the Sabotage Commit
 In team software repositories, **never** use `git reset --hard` to erase commits from branches that other team members or build servers are tracking. Rewriting shared history causes divergence and merge nightmares. Instead, apply an inverse commit using `git revert`.
 
-1. Revert the sabotage commit using its hash:
+Because your initial log commit is currently at `HEAD`, the sabotage commit is located at `HEAD~1` (or identify it by its hash `<SABOTAGE-COMMIT-SHA>`):
+
+1. Revert the sabotage commit:
    ```bash
-   git revert <SABOTAGE-COMMIT-SHA> --no-edit
+   git revert HEAD~1 --no-edit
+   # Or using the specific commit hash:
+   # git revert <SABOTAGE-COMMIT-SHA> --no-edit
    ```
 2. Verify that `ReversibleEncryptor.java` has been restored to clean Java code and that the word "cheese" is completely gone:
    ```bash
@@ -445,7 +452,7 @@ The autonomous coprocessor transmits encrypted configuration payloads (`encrypte
 ### ACT III: Disaster Recovery (`git reflog`) & Stash Restoration
 
 #### Goal
-Recover an orphaned gyro calibration commit that was made in a detached HEAD state and abandoned, switch back to your development branch, pop your stashed Act I notes while resolving any minor conflict, and merge the test branch.
+Recover an orphaned gyro calibration commit that was made in a detached HEAD state and abandoned, switch back to your development branch, merge the test branch, pop your stashed Act I notes while cleanly resolving the resulting stash merge conflict, and consolidate your log history.
 
 #### Step 3.1: The Orphaned Commit & Git Reflog
 Earlier in the day, a software student recalibrated the Pigeon 2.0 IMU on the pit test bench, committed the new yaw/pitch/roll offsets, but was in a detached HEAD state. When they switched back to `main`, the branch pointer was lost. In Git, commits without a reference branch become orphaned and will eventually be permanently deleted by Git's garbage collection (`git gc`).
@@ -489,8 +496,19 @@ Fortunately, Git maintains the **Reflog** (Reference Log)—a local journal that
    git checkout dev/ROSTOVA-ELENA-practical
    ```
 
-#### Step 3.4: Restore the Stashed Act I Work
-1. View your stash list:
+#### Step 3.4: Integrate the Test Branch First
+1. Merge the test branch into your development branch:
+   ```bash
+   git merge test/ROSTOVA-ELENA-running --no-edit
+   ```
+   *This cleanly integrates the test branch commits (including the rescued Pigeon 2.0 gyro calibration and the Act II diagnostic commit) into your development branch.*
+2. Verify your commit history contains the revert, the gyro calibration, and the test branch work:
+   ```bash
+   git log --oneline -n 6
+   ```
+
+#### Step 3.5: Restore Stashed Work & Resolve Log Merge Conflict
+1. View your stash list to confirm your Act I work is saved:
    ```bash
    git stash list
    ```
@@ -498,20 +516,21 @@ Fortunately, Git maintains the **Reflog** (Reference Log)—a local journal that
    ```bash
    git stash pop
    ```
-3. If a conflict occurs on `logs/ROSTOVA_ELENA_practical.md`, open the file in `nano` or `vim`, review the conflicting lines, keep both your Act I and Act II sections, delete the conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), save, and stage the file:
+   *Git will detect conflicting edits on your student log file and report:*
+   ```text
+   Auto-merging logs/ROSTOVA_ELENA_practical.md
+   CONFLICT (content): Merge conflict in logs/ROSTOVA_ELENA_practical.md
+   ```
+   *Why this happens:* Your stashed changes branched from the initial Act I state of `logs/ROSTOVA_ELENA_practical.md`, but Step 3.4 just merged Act II commits that also updated that exact log file!
+3. Open `logs/ROSTOVA_ELENA_practical.md` in `nano` or `vim`:
+   ```bash
+   nano logs/ROSTOVA_ELENA_practical.md
+   ```
+4. Resolve the conflict by keeping **both** sections (preserve your Act I notes from the stash AND your Act II notes from the test branch merge), and completely delete Git's conflict markers (`<<<<<<< Updated upstream`, `=======`, and `>>>>>>> Stashed changes`).
+5. Save, stage the resolved log file, and commit the consolidation:
    ```bash
    git add logs/ROSTOVA_ELENA_practical.md
-   git commit -m "docs(log): restore stashed notes and record reflog gyro rescue"
-   ```
-
-#### Step 3.5: Integrate the Test Branch
-1. Merge the test branch into your development branch:
-   ```bash
-   git merge test/ROSTOVA-ELENA-running --no-edit
-   ```
-2. Verify the commit history contains both the revert, the gyro calibration, and the test branch work:
-   ```bash
-   git log --oneline -n 6
+   git commit -m "docs: consolidate Act I and Act II log entries"
    ```
 
 ---
@@ -534,7 +553,7 @@ Before submitting code for review on a team repository, you should tidy up inter
    pick d4e5f6a Revert "feat(telemetry): optimize stream parsing with cheese cache"
    pick 7b8c9d0 docs(log): record ping diagnostics
    pick e1f2a3b gyro-calibration: recalibrated Pigeon 2.0 offsets
-   pick 4a5b6c7 docs(log): restore stashed notes and record reflog gyro rescue
+   pick 4a5b6c7 docs: consolidate Act I and Act II log entries
    ```
 3. Use `pick` for substantial milestone commits and `squash` (or `fixup`) to fold small intermediate log updates into their preceding commits.
 4. Ensure your branch history has clean, Conventional Commit messages:
@@ -549,7 +568,7 @@ Before submitting code for review on a team repository, you should tidy up inter
    ```bash
    nano logs/Attempts.md
    ```
-2. Scroll to the bottom of the `### Recorded Attempts` section and append your practical attempt matching the format specified in [Attempts.md](file:///Users/prakruti/git-practical/logs/Attempts.md):
+2. Scroll to the bottom of the `### Recorded Attempts` section and append your practical attempt matching the format specified in [Attempts.md](logs/Attempts.md):
    ```markdown
    > Elena Rostova proctored by Marcus Vance on 2026-11-20
    ```
@@ -632,15 +651,16 @@ In pit software operations, team leads often need to fast-track administrative l
    ```
 
 #### Step 4.4: Code Quality & Checkstyle Compliance
-All software on Team 2473 must conform to the team's automated Checkstyle configuration ([checks.xml](file:///Users/prakruti/git-practical/checks.xml)). Key rules enforced:
+All software on Team 2473 must conform to the team's automated Checkstyle configuration ([checks.xml](checks.xml)). Key rules enforced:
 * **Indentation:** Tab characters (`\t`) exclusively. Pure space indentation is strictly disallowed.
 * **Line Length:** Maximum 120 characters per line.
 * **Naming Conventions:** Class names in `UpperCamelCase`, variables and methods in `lowerCamelCase`, constants in `ALL_CAPS`.
 * **Clean Imports:** No wildcard imports (`import java.util.*` is forbidden).
 
-1. Inspect `ReversibleEncryptor.java` to ensure no spaces were accidentally introduced:
+1. Inspect `ReversibleEncryptor.java` to verify your changes and ensure no spaces were accidentally introduced for indentation:
    ```bash
-   git diff checks.xml ReversibleEncryptor.java
+   git diff ReversibleEncryptor.java
+   grep -n "^  " ReversibleEncryptor.java || echo "CLEAN: No leading space indentation found."
    ```
 2. Compile to verify zero syntax errors or warnings:
    ```bash
@@ -697,7 +717,6 @@ The practical exam can be administered in two modes: **Physical Hardware Mode** 
 
 ### Hardware & Environment Setup Checklist
 
-```markdown
 - [ ] 1. Raspberry Pi Coprocessor Deployment (Physical Hardware Mode):
       - Model: Raspberry Pi 3B+, 4B, 5 or Orange Pi running Linux.
       - Network: Connected via Ethernet switch to the robot subnet.
@@ -724,7 +743,6 @@ The practical exam can be administered in two modes: **Physical Hardware Mode** 
         - HEAD commit contains Qinzhao's sabotage cheese tokens
         - Reflog contains detached commit: gyro-calibration: recalibrated Pigeon 2.0 offsets
         - Upstream remote configured with Jordan Lee's concurrent attempt in logs/Attempts.md
-```
 
 ---
 
@@ -756,7 +774,9 @@ git blame ReversibleEncryptor.java | grep -i "cheese"
 # Identify sabotage commit SHA: e.g., 8fbce15
 
 # 4. Revert Sabotage Commit
-git revert HEAD --no-edit
+# Note: Initial student log commit is at HEAD; sabotage commit is at HEAD~1
+git revert HEAD~1 --no-edit
+# Or explicitly: git revert <SABOTAGE-COMMIT-SHA> --no-edit
 
 # 5. Tag Milestone
 git tag cheese-reverted
@@ -789,7 +809,9 @@ git commit -m "docs: initialize student practical log"
 git blame ReversibleEncryptor.java | Select-String "cheese"
 
 # 4. Revert Sabotage Commit
-git revert HEAD --no-edit
+# Note: Initial student log commit is at HEAD; sabotage commit is at HEAD~1
+git revert HEAD~1 --no-edit
+# Or explicitly: git revert <SABOTAGE-COMMIT-SHA> --no-edit
 
 # 5. Tag Milestone
 git tag cheese-reverted
@@ -882,33 +904,54 @@ git commit -m "docs(log): record Act II telemetry and bisect results"
 
 ### Act III: Disaster Recovery & Stash Restoration
 
-#### Bash / Zsh & Windows PowerShell
+#### Bash / Zsh (macOS / Linux)
 ```bash
 # 1. Find Orphaned Gyro Commit in Reflog
 git reflog -n 30
 # Locate: gyro-calibration: recalibrated Pigeon 2.0 offsets (e.g. SHA 2fee475)
 
-# 2. Rescue Commit
+# 2. Rescue Commit via Cherry-Pick
 git cherry-pick <ORPHAN-SHA>
 
 # 3. Return to Dev Branch
 git checkout dev/ROSTOVA-ELENA-practical
 
-# 4. Pop Stash & Resolve Log
-git stash pop
-# Clean up any conflict markers in logs/ROSTOVA_ELENA_practical.md if present
-git add logs/ROSTOVA_ELENA_practical.md
-git commit -m "docs(log): restore stashed notes and document reflog recovery"
-
-# 5. Merge Test Branch
+# 4. Merge Test Branch First
 git merge test/ROSTOVA-ELENA-running --no-edit
+
+# 5. Pop Stash & Resolve Log Conflict
+git stash pop
+# Resolve conflict on logs/ROSTOVA_ELENA_practical.md (preserve both Act I & Act II sections)
+git add logs/ROSTOVA_ELENA_practical.md
+git commit -m "docs: consolidate Act I and Act II log entries"
+```
+
+#### Windows PowerShell
+```powershell
+# 1. Find Orphaned Gyro Commit in Reflog
+git reflog -n 30
+
+# 2. Rescue Commit via Cherry-Pick
+git cherry-pick <ORPHAN-SHA>
+
+# 3. Return to Dev Branch
+git checkout dev/ROSTOVA-ELENA-practical
+
+# 4. Merge Test Branch First
+git merge test/ROSTOVA-ELENA-running --no-edit
+
+# 5. Pop Stash & Resolve Log Conflict
+git stash pop
+# Resolve conflict on logs\ROSTOVA_ELENA_practical.md (preserve both Act I & Act II sections)
+git add logs\ROSTOVA_ELENA_practical.md
+git commit -m "docs: consolidate Act I and Act II log entries"
 ```
 
 ---
 
 ### Act IV: Pit Hygiene & Code Quality
 
-#### Bash / Zsh & Windows PowerShell
+#### Bash / Zsh (macOS / Linux)
 ```bash
 # 1. Interactive Rebase (Squash WIP Commits)
 git rebase -i main
@@ -942,6 +985,45 @@ git checkout dev/ROSTOVA-ELENA-practical
 javac ReversibleEncryptor.java
 ./practical check
 ./practical proctor-verify
+
+# 7. Push to Fork & Open PR
+git push -u origin dev/ROSTOVA-ELENA-practical
+```
+
+#### Windows PowerShell
+```powershell
+# 1. Interactive Rebase (Squash WIP Commits)
+git rebase -i main
+# In editor: squash or fixup redundant WIP log commits into clean Conventional Commits
+
+# 2. Record Attempt & Trigger Merge Conflict
+@"
+> Elena Rostova proctored by Marcus Vance on 2026-11-20
+"@ | Add-Content -Path logs\Attempts.md
+git add logs\Attempts.md
+git commit -m "chore(attempts): add practical attempt for Elena Rostova"
+
+# 3. Fetch Upstream & Merge
+git fetch upstream
+git merge upstream/main
+
+# 4. Resolve Conflict on logs/Attempts.md
+# Open logs\Attempts.md in editor (e.g. notepad logs\Attempts.md):
+# Preserve Jordan Lee's attempt AND Elena Rostova's attempt.
+# Remove <<<<<<< HEAD, =======, >>>>>>> upstream/main
+git add logs\Attempts.md
+git commit -m "chore(merge): resolve concurrent attempts log conflict with upstream"
+
+# 5. Cherry-Pick Hotfix to Main
+git checkout main
+$ATTEMPT_SHA = (git log -1 --grep="chore(attempts)" --format="%h" dev/ROSTOVA-ELENA-practical)
+git cherry-pick $ATTEMPT_SHA
+git checkout dev/ROSTOVA-ELENA-practical
+
+# 6. Verify Checkstyle & Local Checks
+javac ReversibleEncryptor.java
+python practical check
+python practical proctor-verify
 
 # 7. Push to Fork & Open PR
 git push -u origin dev/ROSTOVA-ELENA-practical
@@ -1011,7 +1093,6 @@ When students encounter difficulties, **never** type the solution for them or re
 
 ### Detailed Scoring Breakdown
 
-```markdown
 | Category | Task & Evaluation Criteria | Max Points | Points Awarded |
 | :--- | :--- | :---: | :---: |
 | **Act I: The Pit Emergency** | **1. Fork, Clone, and Remote Setup:** Fork created on GitHub, cloned locally, and `upstream` remote properly configured (`git remote -v`). | 5 | ______ / 5 |
@@ -1024,15 +1105,14 @@ When students encounter difficulties, **never** type the solution for them or re
 | | **3. Key Retrieval & Decryption:** Created `.env` with `GOLDSTRIKER_2026_SECRET_KEY`; compiled and ran `ReversibleEncryptor`; verified ASCII banner. | 5 | ______ / 5 |
 | | **4. Gitignore Architecture:** Articulated conceptual reasoning for excluding secrets and build outputs from Git version control. | 5 | ______ / 5 |
 | **Act III: Disaster Recovery** | **1. Reflog Rescue:** Located orphaned gyro calibration commit in `git reflog`; successfully cherry-picked/restored Pigeon 2.0 offsets. | 10 | ______ / 10 |
-| | **2. Stash Pop & Restoration:** Returned to dev branch; executed `git stash pop`; cleanly resolved any stash conflicts without data loss. | 5 | ______ / 5 |
-| | **3. Branch Integration:** Successfully merged `test` branch into `dev` branch with clean working tree. | 5 | ______ / 5 |
+| | **2. Stash Pop & Restoration:** Merged test branch first; executed `git stash pop`; cleanly resolved stash conflict without data loss. | 5 | ______ / 5 |
+| | **3. Branch Integration:** Successfully consolidated `test` branch into `dev` branch with clean working tree. | 5 | ______ / 5 |
 | **Act IV: Pit Hygiene & PR** | **1. Interactive Rebase:** Executed `git rebase -i`; consolidated cluttered WIP commits into clean Conventional Commits. | 10 | ______ / 10 |
 | | **2. Merge Conflict Resolution:** Recorded attempt in `logs/Attempts.md`; resolved upstream merge conflict cleanly preserving both attempts with zero leftover markers. | 5 | ______ / 5 |
 | | **3. Hotfix Cherry-Pick:** Switched to `main`; cherry-picked isolated attempt commit; switched back to dev branch. | 5 | ______ / 5 |
 | | **4. Checkstyle Compliance:** Verified `ReversibleEncryptor.java` complies with `checks.xml` tab indentation and line length rules. | 5 | ______ / 5 |
 | | **5. PR & Proctor Token:** Pushed dev branch to fork; opened PR on GitHub; generated 11/11 verified certificate token via `./practical proctor-verify`. | 5 | ______ / 5 |
 | **TOTAL SCORE** | **Comprehensive Practical Evaluation** | **100** | **______ / 100** |
-```
 
 ---
 

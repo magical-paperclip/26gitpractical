@@ -8,9 +8,6 @@
 	<property name="fileExtensions" value="java, xml, properties"/>
 
 	<module name="FileLength"/>
-	<module name="FileTabCharacter">
-		<property name="eachLine" value="false"/>
-	</module>
 
 	<module name="TreeWalker">
 		<module name="ConstantName"/>

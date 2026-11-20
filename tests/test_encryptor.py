@@ -29,9 +29,40 @@ class TestReversibleEncryptor(unittest.TestCase):
         res = subprocess.run(["javac", self.java_src], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"Compilation failed: {res.stderr}")
 
+    def test_missing_args_exits_with_error(self):
+        """ReversibleEncryptor must exit with status 1 if arguments are missing."""
+        subprocess.run(["javac", self.java_src], check=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            class_path = os.path.join(REPO_ROOT, "ReversibleEncryptor.class")
+            subprocess.run(["cp", class_path, tmpdir], check=True)
+
+            res = subprocess.run(["java", "ReversibleEncryptor"], cwd=tmpdir, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Usage:", res.stdout)
+
+    def test_empty_key_throws_error(self):
+        """ReversibleEncryptor must reject empty KEY in .env with clear error."""
+        subprocess.run(["javac", self.java_src], check=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            class_path = os.path.join(REPO_ROOT, "ReversibleEncryptor.class")
+            subprocess.run(["cp", class_path, tmpdir], check=True)
+
+            with open(os.path.join(tmpdir, ".env"), "w", encoding="utf-8") as f:
+                f.write("KEY=\n")
+            with open(os.path.join(tmpdir, "input.txt"), "w", encoding="utf-8") as f:
+                f.write("test")
+
+            res = subprocess.run(
+                ["java", "ReversibleEncryptor", "input.txt", "output.txt"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("KEY cannot be empty in .env", res.stderr)
+
     def test_encrypt_decrypt_roundtrip(self):
         """Validates encryption and decryption matches byte-by-byte symmetric XOR logic."""
-        # Compile Java class
         res = subprocess.run(["javac", self.java_src], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"Compilation failed: {res.stderr}")
 
@@ -47,7 +78,6 @@ class TestReversibleEncryptor(unittest.TestCase):
             with open(inp_path, "w", encoding="utf-8") as f:
                 f.write(self.plain_text)
 
-            # Copy class files to tmpdir
             class_path = os.path.join(REPO_ROOT, "ReversibleEncryptor.class")
             self.assertTrue(os.path.isfile(class_path), "ReversibleEncryptor.class was not generated")
             subprocess.run(["cp", class_path, tmpdir], check=True)
@@ -89,7 +119,6 @@ class TestReversibleEncryptor(unittest.TestCase):
     def test_repo_encrypted_payload(self):
         """encrypted.txt in root must decrypt cleanly with GOLDSTRIKER_2026_SECRET_KEY."""
         self.assertTrue(os.path.isfile(self.encrypted_file), "encrypted.txt not found")
-        # Compile Java class
         res = subprocess.run(["javac", self.java_src], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"Compilation failed: {res.stderr}")
 
@@ -136,14 +165,14 @@ class TestReversibleEncryptor(unittest.TestCase):
             self.assertNotIn("    ", leading_whitespace, f"Line {idx} has space indentation instead of tabs: {line!r}")
 
     def test_checks_xml_structure(self):
-        """checks.xml must be valid XML with Checker, FileTabCharacter, and LineLength."""
+        """checks.xml must be valid XML with Checker, LineLength, without FileTabCharacter."""
         self.assertTrue(os.path.isfile(self.checks_xml), "checks.xml not found")
         tree = ET.parse(self.checks_xml)
         root = tree.getroot()
         self.assertEqual(root.attrib.get("name"), "Checker")
 
         module_names = [m.attrib.get("name") for m in root.iter("module")]
-        self.assertIn("FileTabCharacter", module_names)
+        self.assertNotIn("FileTabCharacter", module_names, "FileTabCharacter should be removed to allow tabs")
         self.assertIn("TreeWalker", module_names)
         self.assertIn("LineLength", module_names)
 

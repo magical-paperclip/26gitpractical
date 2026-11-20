@@ -1,7 +1,8 @@
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Scanner;
 
 /**
@@ -19,7 +20,11 @@ public class ReversibleEncryptor {
 			while (scanner.hasNextLine()) {
 				String line = scanner.nextLine().trim();
 				if (line.startsWith("KEY=")) {
-					return line.substring(4).trim();
+					String key = line.substring(4).trim();
+					if (key.isEmpty()) {
+						throw new IOException("KEY cannot be empty in .env");
+					}
+					return key;
 				}
 			}
 		}
@@ -29,7 +34,7 @@ public class ReversibleEncryptor {
 	public static void main(String[] args) {
 		if (args.length < 2) {
 			System.out.println("Usage: java ReversibleEncryptor <inputFile> <outputFile>");
-			return;
+			System.exit(1);
 		}
 
 		String inputFile = args[0];
@@ -37,12 +42,8 @@ public class ReversibleEncryptor {
 
 		try {
 			String key = loadKey();
-			byte[] keyBytes = key.getBytes();
-			byte[] fileBytes;
-
-			try (FileInputStream fis = new FileInputStream(inputFile)) {
-				fileBytes = fis.readAllBytes();
-			}
+			byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
+			byte[] fileBytes = Files.readAllBytes(new File(inputFile).toPath());
 
 			byte[] processedBytes = new byte[fileBytes.length];
 			for (int i = 0; i < fileBytes.length; i++) {

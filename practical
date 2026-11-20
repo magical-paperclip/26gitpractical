@@ -18,13 +18,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 # ----------------------------------------------------------------------
 # Terminal Colors & Styling
 # ----------------------------------------------------------------------
 USE_COLOR = (
     sys.stdout.isatty()
-    and "NO_COLOR" not in os.environ
+    and not bool(os.environ.get("NO_COLOR"))
     and os.environ.get("TERM") != "dumb"
 )
 
@@ -46,13 +47,21 @@ def c_gray(t: str) -> str: return colorize(t, "90")
 # Git & Environment Utilities
 # ----------------------------------------------------------------------
 def git_cmd(*args, cwd=None) -> subprocess.CompletedProcess:
-    """Execute a git command and return CompletedProcess."""
-    return subprocess.run(
-        ["git"] + list(args),
-        cwd=cwd or os.getcwd(),
-        capture_output=True,
-        text=True
-    )
+    """Execute a git command and return CompletedProcess, handling missing git cleanly."""
+    try:
+        return subprocess.run(
+            ["git"] + list(args),
+            cwd=cwd or os.getcwd(),
+            capture_output=True,
+            text=True
+        )
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(
+            args=["git"] + list(args),
+            returncode=-1,
+            stdout="",
+            stderr="git executable not found"
+        )
 
 
 def get_current_branch(cwd=None) -> str:
@@ -78,21 +87,23 @@ def find_student_log(cwd=None) -> tuple:
     """
     Locates the student practical log.
     Returns (path_or_expected_path, exists_boolean).
+    If branch matches dev/<Last>-<First>-practical, strictly check expected file
+    without falling through to scan other files in logs/.
     """
     root = cwd or os.getcwd()
     logs_dir = os.path.join(root, "logs")
     branch = get_current_branch(cwd)
 
     # 1. Branch format: dev/<Last>-<First>-practical
-    m = re.match(r"^dev/([A-Za-z0-9]+)-([A-Za-z0-9]+)-practical$", branch)
-    expected_rel = None
+    m = re.match(r"^dev/([A-Za-z0-9_]+)-([A-Za-z0-9_]+)-practical$", branch)
     if m:
         expected_rel = os.path.join("logs", f"{m.group(1)}_{m.group(2)}_practical.md")
         expected_abs = os.path.join(root, expected_rel)
         if os.path.isfile(expected_abs):
             return expected_rel, True
+        return expected_rel, False
 
-    # 2. Check for any logs/*_practical.md (excluding templates)
+    # 2. Check for any logs/*_practical.md (excluding templates) only if branch does not match format
     if os.path.isdir(logs_dir):
         for fname in sorted(os.listdir(logs_dir)):
             if fname in ("Attempts.md", "MDFormattingGuide.md", ".gitkeep"):
@@ -101,9 +112,6 @@ def find_student_log(cwd=None) -> tuple:
                 rel_path = os.path.join("logs", fname)
                 return rel_path, True
 
-    # Default to expected based on branch or fallback
-    if expected_rel:
-        return expected_rel, False
     return os.path.join("logs", "LASTNAME_FIRSTNAME_practical.md"), False
 
 
@@ -175,18 +183,20 @@ def check_act2_bisect(cwd=None) -> CheckResult:
 
     # Find culprit SHA if auto-tune-14 commit exists in git
     culprit_sha = None
-    log_lookup = git_cmd("log", "--grep=auto-tune-14", "--format=%H %h", cwd=cwd)
+    culprit_short = None
+    log_lookup = git_cmd("log", "--all", "--grep=auto-tune-14", "--format=%H %h", cwd=cwd)
     if log_lookup.returncode == 0 and log_lookup.stdout.strip():
         parts = log_lookup.stdout.strip().split()
-        if parts:
-            culprit_sha = parts[0]
+        if len(parts) >= 2:
+            culprit_sha = parts[0].lower()
+            culprit_short = parts[1].lower()
+        elif parts:
+            culprit_sha = parts[0].lower()
 
     found = False
     if "auto-tune-14" in log_content or "auto tune 14" in log_content:
         found = True
-    elif culprit_sha and (culprit_sha[:7].lower() in log_content or culprit_sha.lower() in log_content):
-        found = True
-    elif "culprit" in log_content and ("bisect" in log_content or "regression" in log_content):
+    elif culprit_sha and (culprit_sha in log_content or (culprit_short and culprit_short in log_content)):
         found = True
 
     if not found:
@@ -233,21 +243,11 @@ def check_act2_ping(cwd=None) -> CheckResult:
 
 
 def check_act3_reflog(cwd=None) -> CheckResult:
-    # Check commit log on current branch
-    log_res = git_cmd("log", "-n", "30", "--format=%s", cwd=cwd)
+    # Rescued commit MUST be in commit history of current branch
+    log_res = git_cmd("log", "-n", "50", "--format=%s", cwd=cwd)
     commits = log_res.stdout.lower() if log_res.returncode == 0 else ""
 
     rescued = any(term in commits for term in ["gyro", "pigeon", "pigeon 2.0", "offsets"])
-
-    if not rescued:
-        # Also check student log as fallback
-        log_path, exists = find_student_log(cwd)
-        if exists:
-            root = cwd or os.getcwd()
-            with open(os.path.join(root, log_path), "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read().lower()
-                if "reflog" in content and ("gyro" in content or "pigeon" in content):
-                    rescued = True
 
     if not rescued:
         return CheckResult("Reflog Rescue", 3, False, "Orphaned gyro calibration commit not rescued into branch history.", "Run 'git reflog' to find the orphaned gyro commit SHA and cherry-pick/merge it into your dev branch.")
@@ -256,9 +256,12 @@ def check_act3_reflog(cwd=None) -> CheckResult:
 
 def check_act3_merge(cwd=None) -> CheckResult:
     root = cwd or os.getcwd()
-    merge_head = os.path.join(root, ".git", "MERGE_HEAD")
-    if os.path.exists(merge_head):
-        return CheckResult("Branch Merge", 3, False, "Repository is in an unresolved merge state.", "Resolve merge conflicts and commit to complete the merge.")
+    merge_path_res = git_cmd("rev-parse", "--git-path", "MERGE_HEAD", cwd=cwd)
+    if merge_path_res.returncode == 0 and merge_path_res.stdout.strip():
+        rel_or_abs = merge_path_res.stdout.strip()
+        merge_head_file = rel_or_abs if os.path.isabs(rel_or_abs) else os.path.join(root, rel_or_abs)
+        if os.path.exists(merge_head_file):
+            return CheckResult("Branch Merge", 3, False, "Repository is in an unresolved merge state.", "Resolve merge conflicts and commit to complete the merge.")
 
     # Check unmerged files
     status_res = git_cmd("status", "--porcelain", cwd=cwd)
@@ -331,16 +334,17 @@ def check_act4_code_style(cwd=None) -> CheckResult:
         stripped_end = line.rstrip("\r\n")
         if len(stripped_end) > 120:
             return CheckResult("Code Style", 4, False, f"Line {idx} exceeds 120 characters ({len(stripped_end)} chars).")
-        indent = line[:len(line) - len(line.lstrip())]
-        if "    " in indent:
+        # Disallow 2+ leading spaces (pure space indentation), while allowing '\t *' javadoc comments
+        if re.search(r"^[ ]{2,}", line):
             return CheckResult("Code Style", 4, False, f"Line {idx} uses space indentation instead of tabs.", "Team 2473 style requires tabs for indentation.")
 
-    # Try javac if available
+    # Try javac into temporary directory so working tree remains pristine
     javac_path = shutil.which("javac")
     if javac_path:
-        res = subprocess.run([javac_path, java_file], capture_output=True, text=True)
-        if res.returncode != 0:
-            return CheckResult("Code Style", 4, False, f"ReversibleEncryptor.java compilation failed: {res.stderr}")
+        with tempfile.TemporaryDirectory() as tmp_compile_dir:
+            res = subprocess.run([javac_path, "-d", tmp_compile_dir, java_file], capture_output=True, text=True)
+            if res.returncode != 0:
+                return CheckResult("Code Style", 4, False, f"ReversibleEncryptor.java compilation failed: {res.stderr}")
 
     return CheckResult("Code Style", 4, True, "ReversibleEncryptor.java passes checkstyle tab indentation and line length rules.")
 

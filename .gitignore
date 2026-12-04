@@ -14,12 +14,6 @@ bin/
 build/
 .gradle/
 
-# Python cache & test artifacts
-__pycache__/
-*.pyc
-*.pyo
-.pytest_cache/
-
 # OS and Editor files
 .DS_Store
 Thumbs.db

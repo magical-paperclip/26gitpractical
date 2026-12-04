@@ -183,7 +183,7 @@ Establish your isolated development environment, initialize your practical track
    ```bash
    git remote add upstream https://github.com/frc-2473/git-practical.git
    ```
-   *(Note: If you initialized your training workspace using the in-repo `./setup_repo.sh` seeding script, the `upstream` remote is already pre-configured to point to `./.git/upstream.git`, and you can proceed directly to verifying with `git remote -v`.)*
+   *(Note: If you initialized your training workspace using `java SetupRepo.java`, the `upstream` remote is already pre-configured to point to `./.git/upstream.git`, and you can proceed directly to verifying with `git remote -v`.)*
 5. Confirm your remote configuration:
    ```bash
    git remote -v
@@ -734,8 +734,8 @@ The practical exam can be administered in two modes: **Physical Hardware Mode** 
 
 - [ ] 3. Repository Seeding:
       - Clone the git-practical repository to the student workstation or test machine.
-      - Run the repository initialization script:
-        ./setup_repo.sh . --force
+      - Run the repository initialization utility:
+        java SetupRepo.java . --force
       - Verify seeding completion:
         - Baseline commit present: feat(core): initial repository setup for 2026 season
         - 20 auto-tune tags present (auto-tune-01 through auto-tune-20)
@@ -872,7 +872,7 @@ git checkout -b test/ROSTOVA-ELENA-running
 # 2. Network Diagnostics
 Test-Connection -TargetName 192.168.1.187 -Count 5
 # Or simulation:
-python practical mock-pi
+java Practical.java mock-pi
 
 # 3. Git Bisect
 git bisect start
@@ -1022,8 +1022,8 @@ git checkout dev/ROSTOVA-ELENA-practical
 
 # 6. Verify Checkstyle & Local Checks
 javac ReversibleEncryptor.java
-python practical check
-python practical proctor-verify
+java Practical.java check
+java Practical.java proctor-verify
 
 # 7. Push to Fork & Open PR
 git push -u origin dev/ROSTOVA-ELENA-practical

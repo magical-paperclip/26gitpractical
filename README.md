@@ -1,6 +1,6 @@
 # Team 2473 (Goldstrikers) — 2026 Git + Terminal Practical
 
-An interactive, high-stakes Git training practical for FRC Team 2473 (Cupertino High School Robotics), updated for the 2026 REEFSCAPE season.
+An interactive, high-stakes Git training practical for FRC Team 2473 (Cupertino High School Robotics), updated for the 2026 REEFSCAPE season and built in pure Java.
 
 Based on the 2025 practical (`Training-Git-Practical-2025`), this edition simulates realistic competition pit emergencies and tests the full spectrum of terminal and Git tools under pressure.
 
@@ -19,16 +19,16 @@ The practical is structured into four progressive acts:
 
 ---
 
-## Interactive Companion (`./practical`)
+## Interactive Companion (`Practical.java` / `./practical`)
 
-The repository includes a zero-dependency CLI tool (`practical`) to assist students and proctors:
+The repository includes a zero-dependency Java 17 CLI tool (`Practical.java`, with an optional `./practical` launcher on macOS/Linux) to assist students and proctors:
 
 ```bash
-./practical status            # Check current branch and milestone completion
-./practical check             # Run live Git assertions for Acts 1-4
-./practical hint [1-4]        # Display guided, non-spoiler hints for any Act
-./practical mock-pi           # Simulate the Raspberry Pi coprocessor locally
-./practical proctor-verify    # Generate official completion certificate for proctors
+./practical status            # or: java Practical.java status
+./practical check             # or: java Practical.java check
+./practical hint [1-4]        # or: java Practical.java hint [1-4]
+./practical mock-pi           # or: java Practical.java mock-pi
+./practical proctor-verify    # or: java Practical.java proctor-verify
 ```
 
 ---
@@ -43,27 +43,27 @@ The repository includes a zero-dependency CLI tool (`practical`) to assist stude
    cd git-practical
    git remote add upstream https://github.com/Tino-FRC-2473/git-practical.git
    ```
-3. Run `./practical status` to inspect your starting state and open the student handout in `docs/GOOGLE_DOCS_PRACTICAL_GUIDE.md`.
+3. Run `./practical status` (or `java Practical.java status`) to inspect your starting state and open the student handout in `docs/GOOGLE_DOCS_PRACTICAL_GUIDE.md`.
 
 ### For Proctors / Instructors
 To seed a fresh practical repository with realistic history (20 auto-tune commits, injected regression, sabotage commit, detached HEAD reflog entries, and upstream merge conflicts):
 ```bash
-./setup_repo.sh /path/to/student-repo
+java SetupRepo.java /path/to/student-repo
 ```
 
 ---
 
 ## Documentation
 
-* **[Google Docs Practical Guide](docs/GOOGLE_DOCS_PRACTICAL_GUIDE.md)**: A complete, 1,100+ line guide containing both the **Student Mission Handout** and the **Proctor Master Answer Key & 100-Point Rubric**. Ready to copy and paste directly into Google Docs.
+* **[Google Docs Practical Guide](docs/GOOGLE_DOCS_PRACTICAL_GUIDE.md)**: Complete **Student Mission Handout** and **Proctor Master Answer Key & 100-Point Rubric**, ready to copy and paste into Google Docs.
 * **[Markdown Formatting Guide](logs/MDFormattingGuide.md)**: Rules and templates for student practical logs.
 
 ---
 
 ## Running Automated Tests
 
-All test suites verify the Java encryptor, CLI companion, history seeder, and complete end-to-end student flow:
+Run the pure Java test suite (requires Java 17+):
 
 ```bash
-python3 -m unittest discover tests
+java tests/PracticalTest.java
 ```

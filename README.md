@@ -1,6 +1,6 @@
 # Team 2473 (Goldstrikers) — 2026 Git + Terminal Practical
 
-An interactive, high-stakes Git training practical for FRC Team 2473 (Cupertino High School Robotics), updated for the 2026 REEFSCAPE season and built in pure Java.
+An interactive, \ Git training practical for FRC Team 2473 (Cupertino High School Robotics), updated for the 2026 REBUILT season and built in pure Java.
 
 Based on the 2025 practical (`Training-Git-Practical-2025`), this edition simulates realistic competition pit emergencies and tests the full spectrum of terminal and Git tools under pressure.
 

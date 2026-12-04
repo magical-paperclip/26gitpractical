@@ -178,15 +178,49 @@ public class Practical {
 		return res.exitCode == 0 && res.stdout.trim().isEmpty();
 	}
 
+	private static boolean isEasyMode(Path cwd) {
+		Path modeFile = cwd.resolve(".practical-mode");
+		if (!Files.isRegularFile(modeFile)) {
+			return false;
+		}
+		try {
+			return "easy".equals(Files.readString(modeFile, StandardCharsets.UTF_8).trim());
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
 	private static LogLocation findStudentLog(Path cwd) {
 		Path logsDir = cwd.resolve("logs");
 		String branch = getCurrentBranch(cwd);
+		boolean easy = isEasyMode(cwd);
 
-		Matcher m = Pattern.compile("^dev/([A-Za-z0-9_]+)-([A-Za-z0-9_]+)-practical$").matcher(branch);
-		if (m.matches()) {
-			String expectedRel = Paths.get("logs", m.group(1) + "_" + m.group(2) + "_practical.md").toString();
+		Matcher fullM = Pattern.compile("^dev/([A-Za-z0-9_]+)-([A-Za-z0-9_]+)-practical$").matcher(branch);
+		if (fullM.matches()) {
+			String expectedRel = Paths.get("logs", fullM.group(1) + "_" + fullM.group(2) + "_practical.md")
+				.toString();
 			boolean exists = Files.isRegularFile(cwd.resolve(expectedRel));
 			return new LogLocation(expectedRel, exists);
+		}
+
+		if (easy) {
+			Matcher easyTwoPart = Pattern.compile("^(?:fix|dev)/([A-Za-z0-9_]+)-([A-Za-z0-9_]+)-(?:puzzle|practical)$")
+				.matcher(branch);
+			if (easyTwoPart.matches()) {
+				String puzzleRel = Paths.get("logs", easyTwoPart.group(1) + "_" + easyTwoPart.group(2) + "_puzzle.md")
+					.toString();
+				if (Files.isRegularFile(cwd.resolve(puzzleRel))) {
+					return new LogLocation(puzzleRel, true);
+				}
+			}
+			Matcher easyOnePart = Pattern.compile("^(?:fix|dev)/([A-Za-z0-9_]+)-(?:puzzle|practical)$")
+				.matcher(branch);
+			if (easyOnePart.matches()) {
+				String puzzleRel = Paths.get("logs", easyOnePart.group(1) + "_puzzle.md").toString();
+				if (Files.isRegularFile(cwd.resolve(puzzleRel))) {
+					return new LogLocation(puzzleRel, true);
+				}
+			}
 		}
 
 		if (Files.isDirectory(logsDir)) {
@@ -201,7 +235,8 @@ public class Practical {
 							|| ".gitkeep".equals(fname)) {
 						continue;
 					}
-					if (fname.endsWith("_practical.md") || fname.endsWith("-practical.md")) {
+					if (fname.endsWith("_practical.md") || fname.endsWith("-practical.md")
+							|| fname.endsWith("_puzzle.md") || fname.endsWith("-puzzle.md")) {
 						return new LogLocation(Paths.get("logs", fname).toString(), true);
 					}
 				}
@@ -210,7 +245,8 @@ public class Practical {
 			}
 		}
 
-		return new LogLocation(Paths.get("logs", "LASTNAME_FIRSTNAME_practical.md").toString(), false);
+		String fallback = easy ? "LASTNAME_FIRSTNAME_puzzle.md" : "LASTNAME_FIRSTNAME_practical.md";
+		return new LogLocation(Paths.get("logs", fallback).toString(), false);
 	}
 
 	private static CheckResult checkAct1Branch(Path cwd) {
@@ -264,11 +300,16 @@ public class Practical {
 	}
 
 	private static CheckResult checkAct1RevertTag(Path cwd) {
-		CmdResult tagRes = gitCmd(cwd, "tag", "-l", "cheese*");
+		return checkRevertAndTag(cwd, isEasyMode(cwd));
+	}
+
+	private static CheckResult checkRevertAndTag(Path cwd, boolean easyMode) {
+		CmdResult tagRes = gitCmd(cwd, "tag", "-l");
 		boolean hasTag = false;
 		for (String line : tagRes.stdout.split("\\R")) {
 			String tag = line.trim();
-			if ("cheese-reverted".equals(tag) || "cheese".equals(tag)) {
+			if ("cheese-reverted".equals(tag) || "cheese".equals(tag)
+					|| (easyMode && "puzzle-reverted".equals(tag))) {
 				hasTag = true;
 				break;
 			}
@@ -308,21 +349,25 @@ public class Practical {
 	}
 
 	private static CheckResult checkAct2Bisect(Path cwd) {
+		return checkBisectCommit(cwd, 2, "auto-tune-14", "auto-tune-14");
+	}
+
+	private static CheckResult checkBisectCommit(Path cwd, int stage, String tagName, String displayName) {
 		LogLocation log = findStudentLog(cwd);
 		if (!log.exists) {
-			return new CheckResult("Bisect Culprit", 2, false, "Student log not found to verify bisect culprit.");
+			return new CheckResult("Bisect Culprit", stage, false, "Student log not found to verify bisect culprit.");
 		}
 		String logContent;
 		try {
 			logContent = Files.readString(cwd.resolve(log.relativePath), StandardCharsets.UTF_8)
 				.toLowerCase(Locale.ROOT);
 		} catch (IOException e) {
-			return new CheckResult("Bisect Culprit", 2, false, "Unable to read student log.");
+			return new CheckResult("Bisect Culprit", stage, false, "Unable to read student log.");
 		}
 
 		String culpritSha = null;
 		String culpritShort = null;
-		CmdResult lookup = gitCmd(cwd, "log", "--all", "--grep=auto-tune-14", "--format=%H %h");
+		CmdResult lookup = gitCmd(cwd, "log", "--all", "--grep=" + tagName, "--format=%H %h");
 		if (lookup.exitCode == 0 && !lookup.stdout.trim().isEmpty()) {
 			String[] parts = lookup.stdout.trim().split("\\s+");
 			if (parts.length >= 2) {
@@ -333,7 +378,8 @@ public class Practical {
 			}
 		}
 
-		boolean found = logContent.contains("auto-tune-14") || logContent.contains("auto tune 14");
+		String spaced = displayName.replace("-", " ").toLowerCase(Locale.ROOT);
+		boolean found = logContent.contains(displayName.toLowerCase(Locale.ROOT)) || logContent.contains(spaced);
 		if (!found && culpritSha != null) {
 			found = logContent.contains(culpritSha)
 				|| (culpritShort != null && logContent.contains(culpritShort));
@@ -342,13 +388,14 @@ public class Practical {
 		if (!found) {
 			return new CheckResult(
 				"Bisect Culprit",
-				2,
+				stage,
 				false,
-				"Culprit commit (auto-tune-14) not recorded in student log.",
-				"Use 'git bisect' to locate the breaking angle commit and record the commit hash in your log."
+				"Culprit commit (" + displayName + ") not recorded in student log.",
+				"Use 'git bisect' to locate the breaking angle commit and record the commit hash or tag ("
+					+ displayName + ") in your log."
 			);
 		}
-		return new CheckResult("Bisect Culprit", 2, true, "Bisect culprit identified in student log.");
+		return new CheckResult("Bisect Culprit", stage, true, "Bisect culprit (" + displayName + ") identified in student log.");
 	}
 
 	private static CheckResult checkAct2Decrypted(Path cwd) {
@@ -654,7 +701,83 @@ public class Practical {
 		}
 	}
 
+	private static CheckResult checkEasyBranch(Path cwd) {
+		String branch = getCurrentBranch(cwd);
+		boolean validPrefix = branch.matches("^(fix|dev)/[A-Za-z0-9_-]+$");
+		boolean isPlaceholder = branch.contains("LASTNAME") || branch.contains("FIRSTNAME");
+		if (validPrefix && !isPlaceholder) {
+			return new CheckResult("Puzzle Branch", 1, true, "Branch is '" + branch + "'");
+		}
+		return new CheckResult(
+			"Puzzle Branch",
+			1,
+			false,
+			"Current branch '" + branch + "' is not a puzzle branch.",
+			"Create a branch using: git checkout -b fix/LASTNAME-FIRSTNAME-puzzle"
+		);
+	}
+
+	private static CheckResult checkEasyDecrypted(Path cwd) {
+		CheckResult base = checkAct2Decrypted(cwd);
+		if (!base.passed) {
+			return base;
+		}
+		CmdResult tracked = gitCmd(cwd, "ls-files", ".env", "output.txt");
+		if (tracked.exitCode == 0 && !tracked.stdout.trim().isEmpty()) {
+			return new CheckResult(
+				"Decrypted Output",
+				2,
+				false,
+				"Secret or output file is tracked by git: " + tracked.stdout.trim(),
+				"Keep .env and output.txt untracked (ignored by .gitignore)."
+			);
+		}
+		return base;
+	}
+
+	private static CheckResult checkEasyCleanCommit(Path cwd) {
+		if (!isWorkingTreeClean(cwd)) {
+			return new CheckResult(
+				"Clean Commit",
+				2,
+				false,
+				"Working tree has uncommitted changes.",
+				"Stage and commit your puzzle log with 'git add' and 'git commit'."
+			);
+		}
+		String branch = getCurrentBranch(cwd);
+		CmdResult ahead = gitCmd(cwd, "rev-list", "--count", "main..HEAD");
+		int aheadCount = 0;
+		if (ahead.exitCode == 0 && !ahead.stdout.trim().isEmpty()) {
+			try {
+				aheadCount = Integer.parseInt(ahead.stdout.trim());
+			} catch (NumberFormatException ignored) {
+				aheadCount = 0;
+			}
+		}
+		if ("main".equals(branch) || aheadCount < 1) {
+			return new CheckResult(
+				"Clean Commit",
+				2,
+				false,
+				"No puzzle commits recorded ahead of main yet.",
+				"Commit your revert and puzzle log on your puzzle branch."
+			);
+		}
+		return new CheckResult("Clean Commit", 2, true, "All puzzle changes committed cleanly.");
+	}
+
 	private static List<CheckResult> runAllChecks(Path cwd) {
+		if (isEasyMode(cwd)) {
+			return List.of(
+				checkEasyBranch(cwd),
+				checkAct1Log(cwd),
+				checkAct1RevertTag(cwd),
+				checkBisectCommit(cwd, 2, "tune-05", "tune-05"),
+				checkEasyDecrypted(cwd),
+				checkEasyCleanCommit(cwd)
+			);
+		}
 		return List.of(
 			checkAct1Branch(cwd),
 			checkAct1Log(cwd),
@@ -697,19 +820,25 @@ public class Practical {
 				logHash = "";
 			}
 		}
-		String raw = "TEAM2473:" + branch + ":" + sha + ":" + logHash + ":2026_REEFSCAPE";
+		boolean easy = isEasyMode(cwd);
+		String modeTag = easy ? "2026_EASY_PUZZLE" : "2026_REEFSCAPE";
+		String raw = "TEAM2473:" + branch + ":" + sha + ":" + logHash + ":" + modeTag;
 		String digest = sha256Hex(raw.getBytes(StandardCharsets.UTF_8)).toUpperCase(Locale.ROOT);
-		return "2473-CERT-" + digest.substring(0, 4) + "-" + digest.substring(4, 8)
+		String prefix = easy ? "2473-PUZZLE-" : "2473-CERT-";
+		return prefix + digest.substring(0, 4) + "-" + digest.substring(4, 8)
 			+ "-" + digest.substring(8, 12);
 	}
 
 	private static int cmdStatus(Path cwd) {
 		String branch = getCurrentBranch(cwd);
 		boolean clean = isWorkingTreeClean(cwd);
+		boolean easy = isEasyMode(cwd);
 		LogLocation log = findStudentLog(cwd);
 		List<CheckResult> checks = runAllChecks(cwd);
 
-		System.out.println("\n" + cBold("=== FRC Team 2473 Git Practical Status ==="));
+		System.out.println("\n" + cBold(easy
+			? "=== FRC Team 2473 Pit Warm-Up Puzzle Status (30-Min Easy Mode) ==="
+			: "=== FRC Team 2473 Git Practical Status ==="));
 		System.out.println("Current Branch  : " + cCyan(branch));
 		System.out.println("Working Tree    : "
 			+ (clean ? cGreen("Clean") : cYellow("Modified / Untracked files")));
@@ -718,10 +847,15 @@ public class Practical {
 		System.out.println("-".repeat(42));
 
 		Map<Integer, String> actNames = new LinkedHashMap<>();
-		actNames.put(1, "Act 1: Pit Emergency (Revert, Tag, Stash)");
-		actNames.put(2, "Act 2: Regression Hunt (Bisect, Coprocessor, Decrypt)");
-		actNames.put(3, "Act 3: Disaster Recovery (Reflog, Stash Pop, Merge)");
-		actNames.put(4, "Act 4: Pit Hygiene (Rebase, Conflict, Style, PR)");
+		if (easy) {
+			actNames.put(1, "Stage 1: Sabotage Hunt & Log (Branch, Revert, Tag)");
+			actNames.put(2, "Stage 2: Mini Bisect, Decrypt & Clean Commit");
+		} else {
+			actNames.put(1, "Act 1: Pit Emergency (Revert, Tag, Stash)");
+			actNames.put(2, "Act 2: Regression Hunt (Bisect, Coprocessor, Decrypt)");
+			actNames.put(3, "Act 3: Disaster Recovery (Reflog, Stash Pop, Merge)");
+			actNames.put(4, "Act 4: Pit Hygiene (Rebase, Conflict, Style, PR)");
+		}
 
 		for (Map.Entry<Integer, String> entry : actNames.entrySet()) {
 			int actNum = entry.getKey();
@@ -736,17 +870,21 @@ public class Practical {
 		}
 
 		System.out.println("\n" + cCyan("Tip:") + " Run " + cBold("./practical check")
-			+ " for validation or " + cBold("./practical hint [act]") + " for guidance.\n");
+			+ " for validation or " + cBold(easy ? "./practical hint [1-2]" : "./practical hint [act]")
+			+ " for guidance.\n");
 		return 0;
 	}
 
 	private static int cmdCheck(Path cwd) {
-		System.out.println("\n" + cBold("=== Running 2026 Git Practical Verification Checks ===") + "\n");
+		boolean easy = isEasyMode(cwd);
+		System.out.println("\n" + cBold(easy
+			? "=== Running 30-Min Pit Warm-Up Puzzle Checks ==="
+			: "=== Running 2026 Git Practical Verification Checks ===") + "\n");
 		List<CheckResult> checks = runAllChecks(cwd);
 		int passedCount = 0;
 
 		for (CheckResult c : checks) {
-			String prefix = String.format("Act %d | %-20s", c.act, c.name);
+			String prefix = String.format((easy ? "Stage %d | %-18s" : "Act %d | %-20s"), c.act, c.name);
 			if (c.passed) {
 				passedCount++;
 				System.out.println("  " + cGreen("✓ PASS") + "  " + prefix + " : " + c.message);
@@ -763,18 +901,59 @@ public class Practical {
 		if (passedCount == totalCount) {
 			String token = generateVerificationToken(cwd);
 			System.out.println(cGreen(cBold("ALL CHECKS PASSED")) + " (" + passedCount + "/" + totalCount + ")");
-			System.out.println("\n" + cBold("VERIFICATION CERTIFICATE TOKEN:"));
+			System.out.println("\n" + cBold(easy ? "PUZZLE COMPLETION TOKEN:" : "VERIFICATION CERTIFICATE TOKEN:"));
 			System.out.println("  " + cCyan(cBold(token)));
 			System.out.println("\nProvide this token to your proctor for final score signoff.\n");
 			return 0;
 		}
 		System.out.println(cRed(cBold("CHECKS INCOMPLETE")) + ": " + passedCount + "/" + totalCount + " passing.");
-		System.out.println("Use " + cBold("./practical hint [act]")
+		System.out.println("Use " + cBold(easy ? "./practical hint [1-2]" : "./practical hint [act]")
 			+ " to review instructions for failing tasks.\n");
 		return 1;
 	}
 
-	private static int cmdHint(String act) {
+	private static int cmdHint(Path cwd, String act) {
+		if (isEasyMode(cwd) || "easy".equals(act)) {
+			Map<String, String> easyTitles = Map.of(
+				"1", "Stage 1: Sabotage Hunt & Log (Branch, Revert, Tag)",
+				"2", "Stage 2: Mini Bisect, Decrypt & Clean Commit"
+			);
+			Map<String, List<String>> easySteps = Map.of(
+				"1", List.of(
+					"1. Create a branch: git checkout -b fix/LASTNAME-FIRSTNAME-puzzle",
+					"2. Start your puzzle log: create logs/LASTNAME_FIRSTNAME_puzzle.md.",
+					"3. Find the sabotage commit with 'git log -n 5' or 'git blame ReversibleEncryptor.java'.",
+					"4. Undo it cleanly: 'git revert <commit-hash>' and tag with 'git tag cheese-reverted'."
+				),
+				"2", List.of(
+					"1. Mini bisect (8 commits, ~3 steps): run 'git bisect start', 'git bisect bad HEAD', "
+						+ "and 'git bisect good tune-01'.",
+					"2. Check 'subsystems/ArmLimits.properties' (good = 85.0, bad = 360.0) until you isolate tune-05.",
+					"3. Run 'git bisect reset' and record tune-05 (or its SHA) in your puzzle log.",
+					"4. Run './practical mock-pi', save KEY=GOLDSTRIKER_2026_SECRET_KEY in .env, compile & run "
+						+ "ReversibleEncryptor to decrypt encrypted.txt -> output.txt.",
+					"5. Commit your puzzle log so 'git status' is clean, then run './practical check'."
+				)
+			);
+			String stageKey = "easy".equals(act) ? null : act;
+			if (stageKey == null || !easySteps.containsKey(stageKey)) {
+				if (stageKey != null) {
+					System.out.println(cRed("Invalid Stage:") + " '" + stageKey + "'. Valid stages are 1, 2.\n");
+					return 1;
+				}
+				System.out.println(cBold("=== 30-Min Pit Warm-Up Puzzle Hints ==="));
+				System.out.println("Select a stage for guidance:");
+				System.out.println("  ./practical hint 1  - Stage 1: Sabotage Hunt & Log");
+				System.out.println("  ./practical hint 2  - Stage 2: Mini Bisect, Decrypt & Clean Commit\n");
+				return 0;
+			}
+			System.out.println("\n" + cBold("=== " + easyTitles.get(stageKey) + " ===") + "\n");
+			for (String step : easySteps.get(stageKey)) {
+				System.out.println("  " + step);
+			}
+			System.out.println();
+			return 0;
+		}
 		Map<String, String> titles = Map.of(
 			"1", "Act 1: The Pit Emergency",
 			"2", "Act 2: Regression Hunt & Coprocessor Telemetry",
@@ -898,11 +1077,13 @@ public class Practical {
 		System.out.println("Verification Score   : " + passedCount + "/" + totalCount + " assertions passing\n");
 
 		if (!allPassed && !force) {
+			boolean easy = isEasyMode(cwd);
 			System.out.println(cRed(cBold("VERIFICATION STATUS: INCOMPLETE")));
 			System.out.println("The following assertions must be resolved before official certification:\n");
 			for (CheckResult c : checks) {
 				if (!c.passed) {
-					System.out.println("  " + cRed("✗") + " [Act " + c.act + "] " + c.name + ": " + c.message);
+					System.out.println("  " + cRed("✗") + " [" + (easy ? "Stage " : "Act ")
+						+ c.act + "] " + c.name + ": " + c.message);
 					if (!c.hint.isEmpty()) {
 						System.out.println("      " + cCyan("Remedy:") + " " + c.hint);
 					}
@@ -954,7 +1135,7 @@ public class Practical {
 				break;
 			case "hint":
 				String act = args.length > 1 ? args[1] : null;
-				code = cmdHint(act);
+				code = cmdHint(cwd, act);
 				break;
 			case "mock-pi":
 				code = cmdMockPi();

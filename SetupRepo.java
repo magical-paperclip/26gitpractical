@@ -45,6 +45,8 @@ public class SetupRepo {
 		System.out.println("  target_directory    Directory to initialize/seed (defaults to current directory)");
 		System.out.println();
 		System.out.println("Options:");
+		System.out.println("  -e, --easy          Seed the easier 30-minute Pit Warm-Up Puzzle repository");
+		System.out.println("      --puzzle        Alias for --easy");
 		System.out.println("  -f, --force         Force overwrite or re-seeding of an existing repository");
 		System.out.println("  -h, --help          Show this help message and exit");
 	}
@@ -188,9 +190,23 @@ public class SetupRepo {
 		}
 	}
 
-	private static boolean isAlreadySeeded(Path targetDir) {
+	private static boolean isAlreadySeeded(Path targetDir, boolean easyMode) {
 		if (!Files.isDirectory(targetDir.resolve(".git"))) {
 			return false;
+		}
+		if (easyMode) {
+			Path modeFile = targetDir.resolve(".practical-mode");
+			if (!Files.isRegularFile(modeFile)) {
+				return false;
+			}
+			try {
+				if (!"easy".equals(Files.readString(modeFile, StandardCharsets.UTF_8).trim())) {
+					return false;
+				}
+			} catch (IOException e) {
+				return false;
+			}
+			return runCmd(targetDir, null, "git", "rev-parse", "--verify", "tune-08").exitCode == 0;
 		}
 		if (runCmd(targetDir, null, "git", "rev-parse", "--verify", "auto-tune-20").exitCode != 0) {
 			return false;
@@ -200,6 +216,57 @@ public class SetupRepo {
 		}
 		CmdResult reflog = runCmd(targetDir, null, "git", "reflog", "-n", "30");
 		return reflog.exitCode == 0 && reflog.stdout.contains("gyro-calibration");
+	}
+
+	private static void seedTuningCommits(
+			Path targetDir, String tagPrefix, int totalCommits, int culpritIndex) throws IOException {
+		System.out.println("Generating " + totalCommits + " automated calibration commits ("
+			+ tagPrefix + "-01 to " + tagPrefix + "-" + String.format("%02d", totalCommits) + ")...");
+		for (int i = 1; i <= totalCommits; i++) {
+			String num = String.format("%02d", i);
+			int day = 10 + i / 2;
+			int hr = 10 + i % 12;
+			String armDeg = i >= culpritIndex ? "360.0" : "85.0";
+			String kp = String.format(Locale.US, "%.3f", 0.040 + (i * 0.002));
+
+			writeText(targetDir.resolve("autonomous_config.json"), String.format("""
+				{
+				  "system": "Team 2473 2026 REEFSCAPE Robot",
+				  "trajectory_version": "2026.1.0",
+				  "arm": {
+				    "max_arm_deg": %s,
+				    "min_arm_deg": -15.0,
+				    "kP": %s,
+				    "kI": 0.000,
+				    "kD": 0.001
+				  },
+				  "drive": {
+				    "max_velocity_mps": 4.5,
+				    "max_angular_vel_radps": 6.28
+				  },
+				  "calibration_iteration": %d
+				}
+				""", armDeg, kp, i));
+
+			writeText(targetDir.resolve("subsystems/ArmLimits.properties"), String.format("""
+				# FRC Team 2473 Arm Subsystem Limit Telemetry
+				max_arm_deg = %s
+				min_arm_deg = -15.0
+				max_arm_velocity_deg_per_sec = 120.0
+				arm_gear_ratio = 125.0
+				calibration_run = %s
+				""", armDeg, num));
+
+			runChecked(targetDir, null, "git", "add",
+				"autonomous_config.json", "subsystems/ArmLimits.properties");
+			String dateStr = String.format("2026-10-%02d %02d:30:00 -0700", day, hr);
+			runChecked(
+				targetDir,
+				gitAuthorEnv("Marcus Vance", "marcus@team2473.com", dateStr),
+				"git", "commit", "-q", "-m", "chore(tuning): " + tagPrefix + "-" + num + " PID calibration"
+			);
+			runChecked(targetDir, null, "git", "tag", "-f", tagPrefix + "-" + num);
+		}
 	}
 
 	private static String baselineEncryptorJava() {
@@ -435,6 +502,7 @@ public class SetupRepo {
 	public static void main(String[] args) throws IOException {
 		String targetArg = "";
 		boolean force = false;
+		boolean easyMode = false;
 
 		for (String arg : args) {
 			if ("-h".equals(arg) || "--help".equals(arg)) {
@@ -442,6 +510,8 @@ public class SetupRepo {
 				System.exit(0);
 			} else if ("-f".equals(arg) || "--force".equals(arg)) {
 				force = true;
+			} else if ("-e".equals(arg) || "--easy".equals(arg) || "--puzzle".equals(arg)) {
+				easyMode = true;
 			} else if (arg.startsWith("-")) {
 				System.err.println("Error: Unknown option '" + arg + "'.");
 				System.err.println("Run 'java SetupRepo.java --help' for usage.");
@@ -483,9 +553,10 @@ public class SetupRepo {
 			}
 		}
 
-		if (isAlreadySeeded(targetDir) && !force) {
+		if (isAlreadySeeded(targetDir, easyMode) && !force) {
 			System.out.println("Repository at " + targetDir
-				+ " is already seeded and ready for practical exams.");
+				+ " is already seeded and ready for "
+				+ (easyMode ? "easy puzzle mode." : "practical exams."));
 			System.out.println("Run with --force to re-seed from scratch.");
 			System.exit(0);
 		}
@@ -493,6 +564,9 @@ public class SetupRepo {
 		if (Files.isDirectory(targetDir.resolve(".git")) && force) {
 			System.out.println("Force flag enabled: removing existing git metadata...");
 			deleteRecursively(targetDir.resolve(".git"));
+		}
+		if (!easyMode) {
+			Files.deleteIfExists(targetDir.resolve(".practical-mode"));
 		}
 
 		if (!Files.isDirectory(targetDir.resolve(".git"))) {
@@ -567,10 +641,7 @@ public class SetupRepo {
 			""");
 
 		System.out.println("Creating baseline initial commit...");
-		runChecked(
-			targetDir,
-			null,
-			"git", "add",
+		List<String> baselineFiles = new ArrayList<>(List.of(
 			"ReversibleEncryptor.java",
 			"checks.xml",
 			".gitignore",
@@ -582,59 +653,26 @@ public class SetupRepo {
 			"logs/.gitkeep",
 			"autonomous_config.json",
 			"subsystems/ArmLimits.properties"
-		);
+		));
+		if (easyMode) {
+			writeText(targetDir.resolve(".practical-mode"), "easy\n");
+			baselineFiles.add(".practical-mode");
+		}
+		List<String> gitAddCmd = new ArrayList<>();
+		gitAddCmd.add("git");
+		gitAddCmd.add("add");
+		gitAddCmd.addAll(baselineFiles);
+		runChecked(targetDir, null, gitAddCmd.toArray(new String[0]));
 		runChecked(
 			targetDir,
 			gitAuthorEnv("Sharvil", "sharvil@team2473.com", "2026-10-10 16:00:00 -0700"),
 			"git", "commit", "-m", "feat(core): initial repository setup for 2026 season"
 		);
 
-		System.out.println("Generating 20 automated calibration commits (auto-tune-01 to auto-tune-20)...");
-		for (int i = 1; i <= 20; i++) {
-			String num = String.format("%02d", i);
-			int day = 10 + i / 2;
-			int hr = 10 + i % 12;
-			String armDeg = i >= 14 ? "360.0" : "85.0";
-			String kp = String.format(Locale.US, "%.3f", 0.040 + (i * 0.002));
-
-			writeText(targetDir.resolve("autonomous_config.json"), String.format("""
-				{
-				  "system": "Team 2473 2026 REEFSCAPE Robot",
-				  "trajectory_version": "2026.1.0",
-				  "arm": {
-				    "max_arm_deg": %s,
-				    "min_arm_deg": -15.0,
-				    "kP": %s,
-				    "kI": 0.000,
-				    "kD": 0.001
-				  },
-				  "drive": {
-				    "max_velocity_mps": 4.5,
-				    "max_angular_vel_radps": 6.28
-				  },
-				  "calibration_iteration": %d
-				}
-				""", armDeg, kp, i));
-
-			writeText(targetDir.resolve("subsystems/ArmLimits.properties"), String.format("""
-				# FRC Team 2473 Arm Subsystem Limit Telemetry
-				max_arm_deg = %s
-				min_arm_deg = -15.0
-				max_arm_velocity_deg_per_sec = 120.0
-				arm_gear_ratio = 125.0
-				calibration_run = %s
-				""", armDeg, num));
-
-			runChecked(targetDir, null, "git", "add",
-				"autonomous_config.json", "subsystems/ArmLimits.properties");
-			String dateStr = String.format("2026-10-%02d %02d:30:00 -0700", day, hr);
-			runChecked(
-				targetDir,
-				gitAuthorEnv("Marcus Vance", "marcus@team2473.com", dateStr),
-				"git", "commit", "-q", "-m", "chore(tuning): auto-tune-" + num + " PID calibration"
-			);
-			runChecked(targetDir, null, "git", "tag", "-f", "auto-tune-" + num);
-		}
+		String tagPrefix = easyMode ? "tune" : "auto-tune";
+		int tuningCount = easyMode ? 8 : 20;
+		int culpritIndex = easyMode ? 5 : 14;
+		seedTuningCommits(targetDir, tagPrefix, tuningCount, culpritIndex);
 
 		System.out.println("Injecting sabotage commit by Qinzhao (Chaos Goblin)...");
 		writeText(targetDir.resolve("ReversibleEncryptor.java"), sabotagedEncryptorJava());
@@ -645,73 +683,87 @@ public class SetupRepo {
 			"git", "commit", "-m", "feat(telemetry): optimize stream parsing with cheese cache"
 		);
 
-		System.out.println("Creating detached HEAD orphaned commit in reflog...");
-		runChecked(targetDir, null, "git", "checkout", "--detach", "HEAD");
-		writeText(targetDir.resolve("subsystems/PigeonGyro.properties"), """
-			# Team 2473 Pigeon 2.0 Gyro Calibration Telemetry
-			# Calibrated on pit test bench
-			pigeon_yaw_offset_deg = -1.42
-			pigeon_pitch_offset_deg = 0.15
-			pigeon_roll_offset_deg = 0.05
-			calibration_status = CALIBRATED
-			device_id = 12
-			can_bus = rio
-			""");
-		runChecked(targetDir, null, "git", "add", "subsystems/PigeonGyro.properties");
-		runChecked(
-			targetDir,
-			gitAuthorEnv("Sharvil", "sharvil@team2473.com", "2026-11-16 09:15:00 -0800"),
-			"git", "commit", "-m", "gyro-calibration: recalibrated Pigeon 2.0 offsets"
-		);
-		runChecked(targetDir, null, "git", "checkout", "main");
+		if (!easyMode) {
+			System.out.println("Creating detached HEAD orphaned commit in reflog...");
+			runChecked(targetDir, null, "git", "checkout", "--detach", "HEAD");
+			writeText(targetDir.resolve("subsystems/PigeonGyro.properties"), """
+				# Team 2473 Pigeon 2.0 Gyro Calibration Telemetry
+				# Calibrated on pit test bench
+				pigeon_yaw_offset_deg = -1.42
+				pigeon_pitch_offset_deg = 0.15
+				pigeon_roll_offset_deg = 0.05
+				calibration_status = CALIBRATED
+				device_id = 12
+				can_bus = rio
+				""");
+			runChecked(targetDir, null, "git", "add", "subsystems/PigeonGyro.properties");
+			runChecked(
+				targetDir,
+				gitAuthorEnv("Sharvil", "sharvil@team2473.com", "2026-11-16 09:15:00 -0800"),
+				"git", "commit", "-m", "gyro-calibration: recalibrated Pigeon 2.0 offsets"
+			);
+			runChecked(targetDir, null, "git", "checkout", "main");
 
-		System.out.println("Configuring simulated upstream remote (upstream/main)...");
-		Path upstreamBare = targetDir.resolve(".git/upstream.git");
-		deleteRecursively(upstreamBare);
-		runChecked(targetDir, null, "git", "init", "--bare", upstreamBare.toString());
-		runChecked(targetDir, null, "git", "checkout", "-b", "upstream-seed", "main");
+			System.out.println("Configuring simulated upstream remote (upstream/main)...");
+			Path upstreamBare = targetDir.resolve(".git/upstream.git");
+			deleteRecursively(upstreamBare);
+			runChecked(targetDir, null, "git", "init", "--bare", upstreamBare.toString());
+			runChecked(targetDir, null, "git", "checkout", "-b", "upstream-seed", "main");
 
-		String attemptsContent = Files.readString(
-			targetDir.resolve("logs/Attempts.md"), StandardCharsets.UTF_8
-		);
-		writeText(
-			targetDir.resolve("logs/Attempts.md"),
-			attemptsContent + "> Jordan Lee proctored by Qinzhao on 2026-11-18\n"
-		);
-		runChecked(targetDir, null, "git", "add", "logs/Attempts.md");
-		runChecked(
-			targetDir,
-			gitAuthorEnv("Jordan Lee", "jordan@team2473.com", "2026-11-18 17:45:00 -0800"),
-			"git", "commit", "-m", "chore(attempts): add attempt log for Jordan Lee"
-		);
-		runChecked(targetDir, null, "git", "push", upstreamBare.toString(), "upstream-seed:main");
-		runChecked(targetDir, null, "git", "checkout", "main");
-		runChecked(targetDir, null, "git", "branch", "-D", "upstream-seed");
+			String attemptsContent = Files.readString(
+				targetDir.resolve("logs/Attempts.md"), StandardCharsets.UTF_8
+			);
+			writeText(
+				targetDir.resolve("logs/Attempts.md"),
+				attemptsContent + "> Jordan Lee proctored by Qinzhao on 2026-11-18\n"
+			);
+			runChecked(targetDir, null, "git", "add", "logs/Attempts.md");
+			runChecked(
+				targetDir,
+				gitAuthorEnv("Jordan Lee", "jordan@team2473.com", "2026-11-18 17:45:00 -0800"),
+				"git", "commit", "-m", "chore(attempts): add attempt log for Jordan Lee"
+			);
+			runChecked(targetDir, null, "git", "push", upstreamBare.toString(), "upstream-seed:main");
+			runChecked(targetDir, null, "git", "checkout", "main");
+			runChecked(targetDir, null, "git", "branch", "-D", "upstream-seed");
 
-		if (Arrays.asList(runCmd(targetDir, null, "git", "remote").stdout.split("\\R"))
-				.contains("upstream")) {
-			runChecked(targetDir, null, "git", "remote", "remove", "upstream");
+			if (Arrays.asList(runCmd(targetDir, null, "git", "remote").stdout.split("\\R"))
+					.contains("upstream")) {
+				runChecked(targetDir, null, "git", "remote", "remove", "upstream");
+			}
+			runChecked(targetDir, null, "git", "remote", "add", "upstream", "./.git/upstream.git");
+			runChecked(targetDir, null, "git", "fetch", "upstream");
 		}
-		runChecked(targetDir, null, "git", "remote", "add", "upstream", "./.git/upstream.git");
-		runChecked(targetDir, null, "git", "fetch", "upstream");
 
 		String branch = runCmd(targetDir, null, "git", "rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
 		String count = runCmd(targetDir, null, "git", "rev-list", "--count", "HEAD").stdout.trim();
-		String bisect = runCmd(targetDir, null, "git", "log", "-1", "--format=%h (%s)", "auto-tune-14")
+		String culpritTag = easyMode ? "tune-05" : "auto-tune-14";
+		String bisect = runCmd(targetDir, null, "git", "log", "-1", "--format=%h (%s)", culpritTag)
 			.stdout.trim();
 		String sabotage = runCmd(targetDir, null, "git", "log", "-1", "--format=%h (%s)", "HEAD")
 			.stdout.trim();
-		String remoteUrl = runCmd(targetDir, null, "git", "remote", "get-url", "upstream").stdout.trim();
 
 		System.out.println();
-		System.out.println("=== Practical Repository Successfully Initialized! ===");
-		System.out.println("Branch          : " + branch);
-		System.out.println("Commits seeded  : " + count);
-		System.out.println("Bisect culprit  : " + bisect);
-		System.out.println("Sabotage commit : " + sabotage);
-		System.out.println("Upstream remote : " + remoteUrl);
-		System.out.println("Reflog rescue   : gyro-calibration: recalibrated Pigeon 2.0 offsets");
-		System.out.println();
-		System.out.println("Repository is ready for student practical exam.");
+		if (easyMode) {
+			System.out.println("=== Easy Pit Warm-Up Puzzle Initialized! (30-Min Mode) ===");
+			System.out.println("Mode            : easy (.practical-mode)");
+			System.out.println("Branch          : " + branch);
+			System.out.println("Commits seeded  : " + count);
+			System.out.println("Bisect culprit  : " + bisect);
+			System.out.println("Sabotage commit : " + sabotage);
+			System.out.println();
+			System.out.println("Run './practical status' or read docs/EASY_PUZZLE.md to begin.");
+		} else {
+			String remoteUrl = runCmd(targetDir, null, "git", "remote", "get-url", "upstream").stdout.trim();
+			System.out.println("=== Practical Repository Successfully Initialized! ===");
+			System.out.println("Branch          : " + branch);
+			System.out.println("Commits seeded  : " + count);
+			System.out.println("Bisect culprit  : " + bisect);
+			System.out.println("Sabotage commit : " + sabotage);
+			System.out.println("Upstream remote : " + remoteUrl);
+			System.out.println("Reflog rescue   : gyro-calibration: recalibrated Pigeon 2.0 offsets");
+			System.out.println();
+			System.out.println("Repository is ready for student practical exam.");
+		}
 	}
 }

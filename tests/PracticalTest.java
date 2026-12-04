@@ -380,6 +380,104 @@ public class PracticalTest {
 		}
 	}
 
+	private static void testEasyPuzzleSetup(Path repoRoot) throws Exception {
+		CmdResult help = assertCmd(repoRoot, 0, "java", "SetupRepo.java", "--help");
+		assertTrue(help.stdout.contains("--easy"), "SetupRepo help missing --easy");
+
+		Path tmp = Files.createTempDirectory("test_easy_setup_");
+		try {
+			assertCmd(repoRoot, 0, "java", "SetupRepo.java", tmp.toString(), "--easy");
+
+			String mode = Files.readString(tmp.resolve(".practical-mode"), StandardCharsets.UTF_8).trim();
+			assertEquals("easy", mode, "Expected .practical-mode to be easy");
+
+			CmdResult tags = assertCmd(tmp, 0, "git", "tag", "-l", "tune-*");
+			assertEquals(8, tags.stdout.trim().split("\\R").length, "Expected 8 tune tags");
+
+			String arm05 = assertCmd(tmp, 0, "git", "show", "tune-05:subsystems/ArmLimits.properties").stdout;
+			assertTrue(arm05.contains("360.0"), "tune-05 must inject 360.0 regression");
+
+			String arm04 = assertCmd(tmp, 0, "git", "show", "tune-04:subsystems/ArmLimits.properties").stdout;
+			assertTrue(arm04.contains("85.0"), "tune-04 must remain 85.0");
+
+			String encryptor = Files.readString(tmp.resolve("ReversibleEncryptor.java"), StandardCharsets.UTF_8);
+			assertTrue(encryptor.toLowerCase(Locale.ROOT).contains("cheese"),
+				"HEAD ReversibleEncryptor.java must contain sabotage");
+
+			CmdResult remotes = assertCmd(tmp, 0, "git", "remote");
+			assertTrue(remotes.stdout.trim().isEmpty(), "Easy mode should not configure upstream remote");
+
+			CmdResult reflog = assertCmd(tmp, 0, "git", "reflog", "-n", "30");
+			assertTrue(!reflog.stdout.contains("gyro-calibration"),
+				"Easy mode should not inject detached HEAD gyro-calibration");
+
+			CmdResult idempotent = assertCmd(repoRoot, 0, "java", "SetupRepo.java", tmp.toString(), "--easy");
+			assertTrue(idempotent.stdout.contains("already seeded"), "Easy mode idempotence message missing");
+		} finally {
+			deleteRecursively(tmp);
+		}
+	}
+
+	private static void testEndToEndEasyPuzzleFlow(Path repoRoot) throws Exception {
+		Path sandbox = Files.createTempDirectory("test_easy_e2e_");
+		try {
+			assertCmd(repoRoot, 0, "java", "SetupRepo.java", sandbox.toString(), "--easy");
+			assertCmd(sandbox, 0, "git", "config", "user.name", "Elena Rostova");
+			assertCmd(sandbox, 0, "git", "config", "user.email", "elena@team2473.com");
+
+			CmdResult statusRes = assertCmd(sandbox, 0, "./practical", "status");
+			assertTrue(statusRes.stdout.contains("30-Min Easy Mode"), "Easy status banner missing");
+
+			CmdResult initCheck = assertCmd(sandbox, 1, "./practical", "check");
+			assertTrue(initCheck.stdout.contains("0/6"), "Expected 0/6 initially in easy mode");
+
+			assertCmd(sandbox, 0, "./practical", "hint");
+			assertCmd(sandbox, 0, "./practical", "hint", "1");
+			assertCmd(sandbox, 0, "./practical", "hint", "2");
+			assertCmd(sandbox, 1, "./practical", "hint", "3");
+
+			// Stage 1: Branch, revert sabotage, tag
+			assertCmd(sandbox, 0, "git", "checkout", "-b", "fix/Rostova-Elena-puzzle");
+			assertCmd(sandbox, 0, "git", "revert", "HEAD", "--no-edit");
+			assertCmd(sandbox, 0, "git", "tag", "cheese-reverted");
+
+			// Stage 2: Mini bisect (tune-01..tune-08), decrypt, puzzle log, clean commit
+			assertCmd(sandbox, 0, "git", "bisect", "start", "tune-08", "tune-01");
+			CmdResult bisectOut = assertCmd(
+				sandbox, 0,
+				"git", "bisect", "run", "sh", "-c",
+				"grep -q 'max_arm_deg = 85.0' subsystems/ArmLimits.properties"
+			);
+			assertTrue(bisectOut.stdout.contains("tune-05"), "Easy bisect did not isolate tune-05");
+			assertCmd(sandbox, 0, "git", "bisect", "reset");
+
+			Files.writeString(sandbox.resolve(".env"), "KEY=" + SECRET_KEY + "\n", StandardCharsets.UTF_8);
+			assertCmd(sandbox, 0, "javac", "ReversibleEncryptor.java");
+			assertCmd(sandbox, 0, "java", "ReversibleEncryptor", "encrypted.txt", "output.txt");
+
+			Path puzzleLog = sandbox.resolve("logs/Rostova_Elena_puzzle.md");
+			Files.writeString(
+				puzzleLog,
+				"# Pit Warm-Up Puzzle Log - Elena Rostova\n\n"
+					+ "- Reverted cheese sabotage commit and tagged cheese-reverted.\n"
+					+ "- Isolated arm regression at tune-05 via git bisect.\n"
+					+ "- Decrypted encrypted.txt -> output.txt cleanly.\n",
+				StandardCharsets.UTF_8
+			);
+			assertCmd(sandbox, 0, "git", "add", "logs/Rostova_Elena_puzzle.md");
+			assertCmd(sandbox, 0, "git", "commit", "-m", "docs: complete 30-min pit puzzle log");
+
+			CmdResult checkRes = assertCmd(sandbox, 0, "./practical", "check");
+			assertTrue(checkRes.stdout.contains("6/6"), "Expected 6/6 passing checks in easy mode");
+			assertTrue(checkRes.stdout.contains("2473-PUZZLE-"), "Missing easy puzzle token");
+
+			CmdResult pvRes = assertCmd(sandbox, 0, "./practical", "proctor-verify");
+			assertTrue(pvRes.stdout.contains("VERIFICATION CERTIFICATE GRANTED"), "Easy certificate not granted");
+		} finally {
+			deleteRecursively(sandbox);
+		}
+	}
+
 	public static void main(String[] args) {
 		Path repoRoot = resolveRepoRoot();
 		System.out.println("=== Running Team 2473 Java Practical Test Suite ===");
@@ -388,6 +486,8 @@ public class PracticalTest {
 		runTest("Practical CLI", () -> testPracticalCli(repoRoot));
 		runTest("SetupRepo Seeder", () -> testSetupRepo(repoRoot));
 		runTest("End-to-End Student Flow (Acts I-IV)", () -> testEndToEndStudentFlow(repoRoot));
+		runTest("Easy Puzzle Setup (--easy)", () -> testEasyPuzzleSetup(repoRoot));
+		runTest("End-to-End Easy Puzzle Flow (30-Min Mode)", () -> testEndToEndEasyPuzzleFlow(repoRoot));
 
 		System.out.println("--------------------------------------------------");
 		System.out.println("Passed: " + passed + ", Failed: " + failed);

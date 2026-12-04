@@ -51,10 +51,16 @@ To seed a fresh practical repository with realistic history (20 auto-tune commit
 java SetupRepo.java /path/to/student-repo
 ```
 
+For a shorter **30-minute beginner puzzle** (`--easy` mode: 8 tuning commits, sabotage revert, mini bisect, and secret decryption—no reflog, rebase, or merge conflicts):
+```bash
+java SetupRepo.java /path/to/puzzle-repo --easy
+```
+
 ---
 
 ## Documentation
 
+* **[30-Minute Easy Puzzle Guide](docs/EASY_PUZZLE.md)**: Beginner warm-up puzzle (`--easy` mode) with 2 stages and 6 automated checks.
 * **[Google Docs Practical Guide](docs/GOOGLE_DOCS_PRACTICAL_GUIDE.md)**: Complete **Student Mission Handout** and **Proctor Master Answer Key & 100-Point Rubric**, ready to copy and paste into Google Docs.
 * **[Markdown Formatting Guide](logs/MDFormattingGuide.md)**: Rules and templates for student practical logs.
 
